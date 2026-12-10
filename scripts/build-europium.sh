@@ -204,6 +204,15 @@ echo "==> GN args"
 mkdir -p "$SRC/out/Default"
 cat "$MAIN/flags.gn" "$CLONE/flags.macos.gn" > "$SRC/out/Default/args.gn"
 echo "target_cpu = \"$ARCH\"" >> "$SRC/out/Default/args.gn"
+# Chromium 159 added enterprise_cdp_attribution (default is_mac): DevTools then
+# calls enterprise_connectors::CdpActorSessionTracker, but its .cc is compiled
+# only with safe_browsing_mode == 1 or enterprise_cloud_content_analysis, both
+# off here, so the framework link fails on undefined symbols. The core repo's
+# Linux CI never sees it (the flag is false off mac). WHY turn it off rather than
+# patch: it only attributes CDP sessions in enterprise security-event reports,
+# which ungoogled cannot send anyway; gn's --fail-on-unused-args will flag this
+# line once Chromium drops the arg.
+echo "enterprise_cdp_attribution = false" >> "$SRC/out/Default/args.gn"
 grep -q "^pgo_data_path=" "$SRC/out/Default/args.gn" \
   || { echo "error: pgo_data_path missing — run scripts/pin-pgo-profile.sh first" >&2; exit 1; }
 
