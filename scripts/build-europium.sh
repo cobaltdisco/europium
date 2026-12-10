@@ -301,7 +301,13 @@ printf 'infra/3pp/tools/esbuild/%s %s\n' "$_go_platform" "$_esbuild_version" | \
 
 cd "$SRC"
 echo "==> Bootstrapping GN"
-./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles
+# Chromium 159's GN (gn-review 27780) made build/gen.py fetch a hermetic
+# Fuchsia clang through `cipd ensure` whenever CXX is unset on mac/linux, and
+# we have no cipd (the core repo hit the same thing in clone.py). WHY CXX:
+# gen.py skips the download when CXX is set and then defaults LD to CXX and AR
+# to `ar` — exactly what an unset CXX meant through 158 (Xcode's clang++ from
+# PATH), so the bootstrapped gn is built the same way as before.
+CXX="${CXX:-clang++}" ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles
 # NOTE: no build_bindgen.py — Google's rust package ships a prebuilt bindgen.
 
 echo "==> gn gen"
