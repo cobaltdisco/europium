@@ -37,6 +37,24 @@ export PATH="/opt/homebrew/opt/python@3.13/libexec/bin:$PATH"
 [ -f "$MAIN/chromium_version.txt" ] || { echo "error: core submodule missing" >&2; exit 1; }
 echo "==> Building Europium $(cat "$MAIN/chromium_version.txt") ($ARCH)"
 
+# ANGLE's Metal backend compiles its internal shaders with `xcrun metal`
+# (angle_metal_internal_shaders_to_air). Since Xcode 26 the Metal compiler is a
+# separate component tied to the Xcode build, and Xcode's automatic updates do
+# not bring it along: after the updates to 27.2 (2026-11-01) and 27.3
+# (2026-12-15), ninja stopped a few minutes in with "missing Metal Toolchain".
+# WHY here: checked before the out dir is wiped, so a missing component costs
+# seconds and leaves the previous build intact. The output is matched in a
+# variable, not piped to grep, because pipefail is on (see 873c799).
+_metal_rc=0
+_metal_out="$(xcrun metal --version 2>&1)" || _metal_rc=$?
+if [ "$_metal_rc" != 0 ] || [[ "$_metal_out" != *"metal version"* ]]; then
+  echo "error: Xcode's Metal toolchain is missing or broken (xcrun metal rc=$_metal_rc):" >&2
+  echo "$_metal_out" | sed 's/^/       /' >&2
+  echo "       Install it with: xcodebuild -downloadComponent MetalToolchain (about 840 MB, no admin needed)" >&2
+  exit 1
+fi
+echo "==> Metal toolchain: ${_metal_out%%$'\n'*}"
+
 # Every build is from-scratch for the out dir (same policy as upstream).
 rm -rf "$SRC/out"
 mkdir -p "$CACHE"
