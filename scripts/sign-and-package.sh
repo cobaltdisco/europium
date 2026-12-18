@@ -56,10 +56,25 @@ plist_bundle_id() {  # plist_bundle_id <Info.plist>
 _app_bid="$(plist_bundle_id "$APP/Contents/Info.plist")"
 [ "$_app_bid" = "$BUNDLE_ID" ] \
   || { echo "error: Europium.app's CFBundleIdentifier is $_app_bid, but this script signs as $BUNDLE_ID" >&2; exit 1; }
-security find-identity -v -p codesigning | grep -q "$CODESIGN_ID" \
+# Capture first, then match: `producer | grep -q` under pipefail fails whenever
+# grep matches before the producer is done writing (SIGPIPE, exit 141).
+_identities="$(security find-identity -v -p codesigning)"
+[[ "$_identities" == *"$CODESIGN_ID"* ]] \
   || { echo "error: signing identity $CODESIGN_ID not found in keychain" >&2; exit 1; }
+# Through 159 this was `ioreg -n Root -d1 -a | grep -q CGSSessionScreenIsLocked`,
+# which under pipefail could never succeed (ioreg's 200+ KB died of SIGPIPE as
+# soon as grep matched), so the lock wait below never ran: 2026-12-10, the
+# preflight failed at 02:51 with the screen locked since 02:36.
 screen_locked() {
-  ioreg -n Root -d1 -a | grep -q CGSSessionScreenIsLocked
+  python3 -I "$HERE/scripts/screen-locked.py"
+}
+
+wait_for_unlock() {
+  screen_locked || return 0
+  echo "==> Screen is locked; the notary credential is unreadable until it is unlocked. Waiting..."
+  while screen_locked; do sleep 30; done
+  sleep 2   # give secd (and the network) a moment after the unlock
+  echo "==> Unlocked, continuing."
 }
 
 # The notary profile lives in the data-protection keychain as a
@@ -68,16 +83,21 @@ screen_locked() {
 # "No Keychain password item found". That — not a deleted credential — is
 # what the four "vanished" credentials (08-29, 09-04, 09-19, 09-27) were:
 # every one was a run started right after an unattended build, and the
-# 09-27 one is in the unified log. So wait for an unlock instead of failing,
-# and only call the profile missing when the screen is unlocked.
+# 09-27 one is in the unified log. So wait for an unlock instead of failing.
+# A failure with the screen unlocked is reported with notarytool's own message
+# rather than classified: matching Apple's wording would break when it changes,
+# and a missing profile, an expired password and no network all need a human.
 require_notary_profile() {
-  if screen_locked; then
-    echo "==> Screen is locked; the notary credential is unreadable until it is unlocked. Waiting..."
-    while screen_locked; do sleep 30; done
-    echo "==> Unlocked, continuing."
-  fi
-  xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
-    || { echo "error: keychain profile '$NOTARY_PROFILE' not found with the screen unlocked. Run 'xcrun notarytool store-credentials' first (see header)." >&2; exit 1; }
+  local out
+  while :; do
+    wait_for_unlock
+    out="$(xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" 2>&1 >/dev/null)" && return 0
+    screen_locked && continue   # locked again between the check and the read
+    echo "error: cannot use keychain profile '$NOTARY_PROFILE' with the screen unlocked." >&2
+    echo "       notarytool: $out" >&2
+    echo "       If the profile is missing, run 'xcrun notarytool store-credentials' (see header)." >&2
+    exit 1
+  done
 }
 
 # Preflight the notary credential BEFORE signing anything: discovering a
@@ -101,13 +121,14 @@ notarize() {
         | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
   echo "    submission $id"
   for _ in $(seq 1 120); do   # up to ~60 min of unlocked polling
-    while screen_locked; do sleep 30; done   # credential unreadable; don't burn attempts
+    wait_for_unlock   # credential unreadable while locked; don't burn attempts
     status="$(xcrun notarytool info "$id" --keychain-profile "$NOTARY_PROFILE" --output-format json 2>/dev/null \
               | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)"
     case "$status" in
       Accepted) echo "    status: Accepted"; return 0 ;;
       Invalid|Rejected)
         echo "    status: $status — Apple's per-file findings:" >&2
+        wait_for_unlock
         xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
         return 1 ;;
       *) sleep 30 ;;   # "In Progress", or an empty status from a transient API error — keep polling
