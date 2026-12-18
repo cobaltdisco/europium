@@ -65,8 +65,11 @@ WEB_PID=$!
 wait_for 10 "the local web server" test -s "$WORK/web.port"
 PAGE="http://127.0.0.1:$(cat "$WORK/web.port")/index.html"
 
+# --use-mock-keychain keeps the app out of the login keychain. Without it the
+# app asks for "Europium Safe Storage", and since every build is signed afresh
+# macOS asks for the Mac password before handing it over.
 "$BIN" --headless=new --user-data-dir="$WORK/profile" --remote-debugging-port=0 \
-  --no-first-run --load-extension="$HERE/test/mv2-probe" about:blank >"$WORK/app.log" 2>&1 &
+  --use-mock-keychain --no-first-run --load-extension="$HERE/test/mv2-probe" about:blank >"$WORK/app.log" 2>&1 &
 APP_PID=$!
 wait_for 30 "the debugging port" test -s "$WORK/profile/DevToolsActivePort"
 CDP="http://127.0.0.1:$(head -1 "$WORK/profile/DevToolsActivePort")"

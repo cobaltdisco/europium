@@ -345,4 +345,30 @@ chmod +x buildtools/mac/gn
 
 echo "==> ninja"
 ninja -C out/Default chrome chromedriver
+
+# Test what was just built (D22). WHY here: the context-menu test needs an
+# unlocked desktop, so sign-and-package.sh (which may run unattended) cannot
+# run it, and running it by hand after each build got forgotten or postponed.
+# A failing test fails the build script, before anyone signs the result.
+# EUROPIUM_SKIP_TESTS=1 skips both (e.g. a build on a machine with no desktop).
+if [ "${EUROPIUM_SKIP_TESTS:-}" = 1 ]; then
+  echo "==> Skipping the tests (EUROPIUM_SKIP_TESTS=1)"
+else
+  _app="$SRC/out/Default/Europium.app"
+  "$HERE/scripts/smoke-test.sh" "$_app"
+  # A build ends hours after it starts, often with the screen locked; locked,
+  # the page never reaches the accessibility tree, so wait for an unlock.
+  if python3 -I "$HERE/scripts/screen-locked.py"; then
+    echo "==> Screen is locked; the context menu test needs the desktop. Waiting for an unlock..."
+    while python3 -I "$HERE/scripts/screen-locked.py"; do sleep 30; done
+    sleep 5   # let the desktop settle after the unlock
+  fi
+  # One retry: on 2026-12-19 the first run after the 159.0.8154.58 build lost
+  # the browser window from the accessibility tree halfway through and the
+  # very next run passed. A second failure is a real failure.
+  if ! "$HERE/scripts/context-menu-test.sh" "$_app"; then
+    echo "==> Context menu test failed once; running it again" >&2
+    "$HERE/scripts/context-menu-test.sh" "$_app"
+  fi
+fi
 echo "==> Done."

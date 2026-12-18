@@ -51,7 +51,9 @@ for _ in $(seq 1 40); do [ -s "$WORK/web.port" ] && break; sleep 0.25; done
 
 # --force-renderer-accessibility makes the page content visible to the
 # accessibility API from the start instead of only once a screen reader asks.
-"$BIN" --user-data-dir="$WORK/profile" --no-first-run --no-default-browser-check \
+# --use-mock-keychain keeps the app out of the login keychain, which would
+# otherwise ask for the Mac password because every build is signed afresh.
+"$BIN" --user-data-dir="$WORK/profile" --use-mock-keychain --no-first-run --no-default-browser-check \
   --force-renderer-accessibility --load-extension="$HERE/test/context-menu-probe" \
   "http://127.0.0.1:$(cat "$WORK/web.port")/verify-page.html" >"$WORK/app.log" 2>&1 &
 APP_PID=$!
