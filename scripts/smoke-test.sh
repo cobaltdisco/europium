@@ -11,11 +11,21 @@
 #   4. a page loads and runs script, and the probe's blocking webRequest
 #      listener cancels the one request it should (test/smoke/index.html).
 #
+# With --profile, the app starts with that existing profile instead of a fresh
+# one and the probe is not loaded from the command line: it must already be
+# installed in the profile. mv2-install-test.sh uses this to check that an MV2
+# extension installed from a .crx still works after a restart.
+#
 # Usage:
-#   scripts/smoke-test.sh [path/to/Europium.app]     # default: the build output
+#   scripts/smoke-test.sh [--profile DIR] [path/to/Europium.app]   # default app: the build output
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROFILE=""
+if [ "${1:-}" = --profile ]; then
+  [ -d "${2:-}" ] || { echo "error: --profile needs an existing profile directory" >&2; exit 1; }
+  PROFILE="$2"; shift 2
+fi
 APP="${1:-${EUROPIUM_CLONE:-$HERE/ungoogled-chromium-macos}/build/src/out/Default/Europium.app}"
 BIN="$APP/Contents/MacOS/Europium"
 [ -x "$BIN" ] || { echo "error: $BIN not found" >&2; exit 1; }
@@ -49,6 +59,15 @@ wait_for() {
 }
 
 echo "==> Smoke test: $APP ($WANT)"
+if [ -n "$PROFILE" ]; then
+  echo "    using the existing profile $PROFILE; the MV2 probe must already be installed there"
+  LOAD_PROBE=()
+  # A DevToolsActivePort left by the profile's last run would name a dead port.
+  rm -f "$PROFILE/DevToolsActivePort"
+else
+  PROFILE="$WORK/profile"
+  LOAD_PROBE=(--load-extension="$HERE/test/mv2-probe")
+fi
 
 # The page must come from http://, because webRequest does not see file://.
 # Port 0 lets the OS pick a free port; the server writes it to a file.
@@ -68,11 +87,12 @@ PAGE="http://127.0.0.1:$(cat "$WORK/web.port")/index.html"
 # --use-mock-keychain keeps the app out of the login keychain. Without it the
 # app asks for "Europium Safe Storage", and since every build is signed afresh
 # macOS asks for the Mac password before handing it over.
-"$BIN" --headless=new --user-data-dir="$WORK/profile" --remote-debugging-port=0 \
-  --use-mock-keychain --no-first-run --load-extension="$HERE/test/mv2-probe" about:blank >"$WORK/app.log" 2>&1 &
+# (The ${a[@]+...} form keeps bash 3.2 from calling an empty array unbound.)
+"$BIN" --headless=new --user-data-dir="$PROFILE" --remote-debugging-port=0 \
+  --use-mock-keychain --no-first-run ${LOAD_PROBE[@]+"${LOAD_PROBE[@]}"} about:blank >"$WORK/app.log" 2>&1 &
 APP_PID=$!
-wait_for 30 "the debugging port" test -s "$WORK/profile/DevToolsActivePort"
-CDP="http://127.0.0.1:$(head -1 "$WORK/profile/DevToolsActivePort")"
+wait_for 30 "the debugging port" test -s "$PROFILE/DevToolsActivePort"
+CDP="http://127.0.0.1:$(head -1 "$PROFILE/DevToolsActivePort")"
 
 # Every request to the browser is time-limited: a browser that opens its
 # debugging port and then hangs must fail the test, not stall a release run.

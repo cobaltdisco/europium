@@ -364,11 +364,12 @@ chmod +x buildtools/mac/gn
 echo "==> ninja"
 ninja -C out/Default chrome chromedriver
 
-# Test what was just built (D22). WHY here: the context-menu test needs an
-# unlocked desktop, so sign-and-package.sh (which may run unattended) cannot
-# run it, and running it by hand after each build got forgotten or postponed.
-# A failing test fails the build script, before anyone signs the result.
-# EUROPIUM_SKIP_TESTS=1 skips both (e.g. a build on a machine with no desktop).
+# Test what was just built (D22, D23). WHY here: the context-menu and MV2
+# install tests need an unlocked desktop, so sign-and-package.sh (which may run
+# unattended) cannot run them, and running them by hand after each build got
+# forgotten or postponed. A failing test fails the build script, before anyone
+# signs the result. EUROPIUM_SKIP_TESTS=1 skips all three (e.g. a build on a
+# machine with no desktop).
 if [ "${EUROPIUM_SKIP_TESTS:-}" = 1 ]; then
   echo "==> Skipping the tests (EUROPIUM_SKIP_TESTS=1)"
 else
@@ -377,7 +378,7 @@ else
   # A build ends hours after it starts, often with the screen locked; locked,
   # the page never reaches the accessibility tree, so wait for an unlock.
   if python3 -I "$HERE/scripts/screen-locked.py"; then
-    echo "==> Screen is locked; the context menu test needs the desktop. Waiting for an unlock..."
+    echo "==> Screen is locked; the context menu and MV2 install tests need the desktop. Waiting for an unlock..."
     while python3 -I "$HERE/scripts/screen-locked.py"; do sleep 30; done
     sleep 5   # let the desktop settle after the unlock
   fi
@@ -387,6 +388,13 @@ else
   if ! "$HERE/scripts/context-menu-test.sh" "$_app"; then
     echo "==> Context menu test failed once; running it again" >&2
     "$HERE/scripts/context-menu-test.sh" "$_app"
+  fi
+  # Installs the MV2 probe from a .crx through the install dialog and restarts
+  # on that profile (D23). It drives the same accessibility API, so it gets the
+  # same single retry.
+  if ! "$HERE/scripts/mv2-install-test.sh" "$_app"; then
+    echo "==> MV2 install test failed once; running it again" >&2
+    "$HERE/scripts/mv2-install-test.sh" "$_app"
   fi
 fi
 echo "==> Done."
